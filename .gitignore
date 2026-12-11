@@ -134,3 +134,9 @@ all.config
 
 # fetched Android config fragments
 kernel/configs/android-*.cfg
+
+# Local secrets and device dumps: never commit
+*.pk8
+*.key
+*.x509.pem
+/dump/
