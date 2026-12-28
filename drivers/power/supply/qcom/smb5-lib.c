@@ -5313,9 +5313,11 @@ unsuspend_input:
 
 #define USB_WEAK_INPUT_UA	1400000
 #define ICL_CHANGE_DELAY_MS	1000
+#define ICL_CHANGE_MIN_INTERVAL_MS	200
 irqreturn_t icl_change_irq_handler(int irq, void *data)
 {
 	u8 stat;
+	s64 elapsed_ms;
 	int rc, settled_ua, delay = ICL_CHANGE_DELAY_MS;
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
@@ -5353,9 +5355,19 @@ irqreturn_t icl_change_irq_handler(int irq, void *data)
 			return IRQ_HANDLED;
 		}
 
-		/* If AICL settled then schedule work now */
-		if (settled_ua == get_effective_result(chg->usb_icl_votable))
-			delay = 0;
+		/*
+		 * If AICL settled then schedule work now, but not more often
+		 * than ICL_CHANGE_MIN_INTERVAL_MS: on a weak source (a sagging
+		 * PC port) AICL never settles for good and raises hundreds of
+		 * interrupts per second, each of which would send a change
+		 * event through every charger client and userspace.
+		 */
+		if (settled_ua == get_effective_result(chg->usb_icl_votable)) {
+			elapsed_ms = ktime_ms_delta(ktime_get(),
+						    chg->icl_change_last);
+			delay = elapsed_ms >= ICL_CHANGE_MIN_INTERVAL_MS ? 0 :
+				ICL_CHANGE_MIN_INTERVAL_MS - (int)elapsed_ms;
+		}
 
 		cancel_delayed_work_sync(&chg->icl_change_work);
 		schedule_delayed_work(&chg->icl_change_work,
@@ -7354,6 +7366,7 @@ static void smblib_icl_change_work(struct work_struct *work)
 		return;
 	}
 
+	chg->icl_change_last = ktime_get();
 	power_supply_changed(chg->usb_main_psy);
 
 	smblib_dbg(chg, PR_INTERRUPT, "icl_settled=%d\n", settled_ua);
