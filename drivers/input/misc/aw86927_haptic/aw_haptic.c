@@ -51,7 +51,7 @@ static const char *const pctl_names[] = {
 };
 #endif
 
-char *awinic_ram_name = "aw8697_haptic.bin";
+char *awinic_ram_name = "haptic_ram.bin";
 
 #ifdef TEST_RTP
 char awinic_rtp_name[][AWINIC_RTP_NAME_MAX] = {

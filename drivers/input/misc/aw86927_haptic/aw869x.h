@@ -279,6 +279,7 @@ struct aw869x {
 	bool vdd_enabled;
 	int effect_type;
 	int effect_id;
+	unsigned char ram_wav; /* waveform number for RAM and RAM loop mode */
 	int test_val;
 	int is_custom_wave;
 #endif

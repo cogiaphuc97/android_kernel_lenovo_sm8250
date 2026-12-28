@@ -1360,8 +1360,7 @@ static int aw869x_haptic_play_effect_seq(struct aw869x *aw869x,
 
 	if (flag) {
 		if (aw869x->activate_mode == AW869X_HAPTIC_ACTIVATE_RAM_MODE) {
-			aw869x_haptic_set_wav_seq(aw869x, 0x00,
-						  (char)aw869x->effect_id + 1);
+			aw869x_haptic_set_wav_seq(aw869x, 0x00, aw869x->ram_wav);
 			aw869x_haptic_set_wav_seq(aw869x, 0x01, 0x00);
 			aw869x_haptic_set_wav_loop(aw869x, 0x00, 0x00);
 			aw869x_haptic_play_mode(aw869x, AW869X_HAPTIC_RAM_MODE);
@@ -1376,8 +1375,8 @@ static int aw869x_haptic_play_effect_seq(struct aw869x *aw869x,
 		}
 		if (aw869x->activate_mode ==
 		    AW869X_HAPTIC_ACTIVATE_RAM_LOOP_MODE) {
-			aw869x_haptic_set_repeat_wav_seq(
-				aw869x, (aw869x->info.effect_id_boundary + 1));
+			aw869x_haptic_set_repeat_wav_seq(aw869x,
+							 aw869x->ram_wav);
 			aw869x_haptic_set_gain(aw869x, aw869x->level);
 			aw869x_haptic_play_repeat_seq(aw869x, true);
 		}
@@ -2928,6 +2927,26 @@ static inline void get_play_length(struct qti_hap_play_info *play,
 	*length_us = tmp;
 }
 
+/*
+ * Waveforms of haptic_ram.bin that Lenovo's vibrator HAL picks for a plain
+ * "on for N ms": one-shot clicks up to 60 ms, above that a looped single
+ * period of the resonance frequency.
+ */
+static void aw869x_constant_effect(struct aw869x *aw869x)
+{
+	aw869x->activate_mode = AW869X_HAPTIC_ACTIVATE_RAM_MODE;
+	if (aw869x->duration < 20) {
+		aw869x->ram_wav = 1;
+	} else if (aw869x->duration <= 30) {
+		aw869x->ram_wav = 6;
+	} else if (aw869x->duration <= 60) {
+		aw869x->ram_wav = 4;
+	} else {
+		aw869x->activate_mode = AW869X_HAPTIC_ACTIVATE_RAM_LOOP_MODE;
+		aw869x->ram_wav = 10;
+	}
+}
+
 int aw869x_haptics_upload_effect(struct input_dev *dev,
 				 struct ff_effect *effect,
 				 struct ff_effect *old)
@@ -2973,8 +2992,10 @@ int aw869x_haptics_upload_effect(struct input_dev *dev,
 		aw_dbg("%s: effect_type is  FF_CONSTANT!\n", __func__);
 		/*cont mode set duration */
 		aw869x->duration = effect->replay.length;
-		aw869x->activate_mode = AW869X_HAPTIC_ACTIVATE_RAM_LOOP_MODE;
+		aw869x_constant_effect(aw869x);
 		aw869x->effect_id = aw869x->info.effect_id_boundary;
+		/* full scale, the HAL sets the amplitude through FF_GAIN */
+		play->vmax_mv = 0x7FFF;
 
 	} else if (aw869x->effect_type == FF_PERIODIC) {
 		if (aw869x->effects_count == 0) {
@@ -3003,6 +3024,7 @@ int aw869x_haptics_upload_effect(struct input_dev *dev,
 
 		if (aw869x->effect_id < aw869x->info.effect_id_boundary) {
 			aw869x->activate_mode = AW869X_HAPTIC_ACTIVATE_RAM_MODE;
+			aw869x->ram_wav = aw869x->effect_id + 1;
 			aw_dbg("%s: aw869x->effect_id=%d, aw869x->activate_mode = %d\n",
 			       __func__, aw869x->effect_id,
 			       aw869x->activate_mode);
@@ -3077,7 +3099,8 @@ int aw869x_haptics_playback(struct input_dev *dev, int effect_id, int val)
 	hrtimer_cancel(&aw869x->timer);
 
 	if (aw869x->effect_type == FF_CONSTANT &&
-	    aw869x->activate_mode == AW869X_HAPTIC_ACTIVATE_RAM_LOOP_MODE) {
+	    (aw869x->activate_mode == AW869X_HAPTIC_ACTIVATE_RAM_LOOP_MODE ||
+	     aw869x->activate_mode == AW869X_HAPTIC_ACTIVATE_RAM_MODE)) {
 		aw_dbg("%s: enter cont_mode\n", __func__);
 		/* schedule_work(&aw869x->vibrator_work); */
 		queue_work(aw869x->work_queue, &aw869x->vibrator_work);
@@ -3126,15 +3149,8 @@ void aw869x_haptics_set_gain_work_routine(struct work_struct *work)
 	struct aw869x *aw869x =
 		container_of(work, struct aw869x, set_gain_work);
 
-	if (aw869x->new_gain >= 0x7FFF)
-		aw869x->level = 0x80; /*128 */
-	else if (aw869x->new_gain <= 0x3FFF)
-		aw869x->level = 0x1E; /*30 */
-	else
-		aw869x->level = (aw869x->new_gain - 16383) / 128;
-
-	if (aw869x->level < 0x1E)
-		aw869x->level = 0x1E; /*30 */
+	/* linear, 0x80 is unity gain */
+	aw869x->level = min_t(u32, aw869x->new_gain, 0x7FFF) * 0x80 / 0x7FFF;
 	aw_info("%s: set_gain queue work, new_gain = %x level = %x\n", __func__,
 		aw869x->new_gain, aw869x->level);
 
